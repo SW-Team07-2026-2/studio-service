@@ -8,6 +8,7 @@ import com.indie.studio.domain.crawl.dto.CrawlDtos.ApproveResult;
 import com.indie.studio.domain.crawl.dto.CrawlDtos.CatalogCandidateView;
 import com.indie.studio.domain.crawl.dto.CrawlDtos.ItemResult;
 import com.indie.studio.domain.crawl.dto.CrawlDtos.ReviewedKey;
+import com.indie.studio.domain.crawl.dto.CrawlDtos.StageResult;
 import com.indie.studio.domain.crawl.entity.CrawlCatalogEntity;
 import com.indie.studio.domain.crawl.entity.CrawlCatalogEntity.Status;
 import com.indie.studio.domain.crawl.entity.CrawlCatalogEntity.Type;
@@ -34,6 +35,7 @@ import java.util.List;
 /**
  * 수집한 아티스트와 앨범 후보를 저장하고 관리자 승인 후 Catalog에 적재합니다.
  * 해시가 같은 후보는 유지하고 승인 후 값이 바뀌면 다시 검수합니다. 앨범은 승인된 아티스트 ID를 사용합니다.
+ * 승인 체크(stage) -> 보내기(CrawlPublishService 가 publishArtist, publishAlbum, publishGoods 를 차례로 부름)로 묶어 보낼 수도 있습니다.
  */
 @Service
 public class CrawlCatalogService {
@@ -92,12 +94,13 @@ public class CrawlCatalogService {
      *
      * @param status 조회할 후보 상태
      * @param type 수집 후보 종류
+     * @param staged true 면 승인 체크한 것만, false 면 안 한 것만, null 이면 전부
      * @param beforeId 이 ID보다 이전 항목부터 조회
      * @param size 페이지당 조회 개수
      */
     @Transactional(readOnly = true)
-    public List<CatalogCandidateView> list(Status status, Type type, Long beforeId, int size) {
-        return candidates.page(status, type, beforeId, PageRequest.of(0, size)).stream().map(this::view).toList();
+    public List<CatalogCandidateView> list(Status status, Type type, Boolean staged, Long beforeId, int size) {
+        return candidates.page(status, type, staged, beforeId, PageRequest.of(0, size)).stream().map(this::view).toList();
     }
 
     /**
@@ -130,6 +133,129 @@ public class CrawlCatalogService {
         requirePrices(item.path(candidate.getType() == Type.ALBUM ? "physical_albums" : "goods"));
         images.checkCatalogItem(item);
         if (candidate.getType() == Type.ALBUM) item = withArtistId(item);
+        candidate.approved(send(candidate, item, admin), admin.id(), clock.instant());
+        candidate.unstaged();   // 바로 승인했으면 승인 체크는 필요 없음
+        return view(candidates.save(candidate));
+    }
+
+    /**
+     * 승인 체크 - Catalog 로는 보내지 않고 보낼 항목만 저장합니다 (보내기에서 묶어서 보냄).
+     * edited 가 있으면 관리자가 고친 항목(받은 항목과 같은 모양), 없으면 받은 값 그대로. 이미 체크한 것이면 새 값으로 바꿉니다.
+     *
+     * @param id 아티스트와 앨범 후보 ID
+     * @param edited 관리자가 고친 항목 (없으면 받은 값)
+     * @param admin 요청한 관리자와 권한 정보
+     */
+    public CatalogCandidateView stage(long id, ObjectNode edited, AdminPrincipal admin) {
+        CrawlCatalogEntity candidate = pending(id);
+        ObjectNode item = edited != null && !edited.isEmpty() ? edited : (ObjectNode) read(candidate);
+        item.put("source", candidate.getSource());
+        item.put("external_id", candidate.getExternalId());
+        checkKeys(candidate.getType(), item);
+        String price = StagedChecks.priceProblem(item.path(products(candidate.getType())), candidate.getCatalogId() != null);
+        if (price != null) throw new GeneralException(CrawlErrorCode.CRAWL_PRICE_REQUIRED, price);
+        images.checkCatalogItem(item);
+        candidate.staged(item.toString(), admin.id(), clock.instant());
+        return view(candidates.save(candidate));
+    }
+
+    /**
+     * 여러 건 승인 체크 - 받은 값 그대로, 하나가 실패해도 나머지는 계속
+     *
+     * @param ids 승인 체크할 수집 후보 ID 목록
+     * @param admin 요청한 관리자와 권한 정보
+     */
+    public List<StageResult> stageMany(List<Long> ids, AdminPrincipal admin) {
+        List<StageResult> results = new ArrayList<>();
+        for (long id : ids.stream().distinct().toList()) {
+            try {
+                stage(id, null, admin);
+                results.add(new StageResult(id, true, null, null));
+            } catch (GeneralException e) {
+                results.add(new StageResult(id, false, e.getErrorCode().getCode(), e.getMessage()));
+            }
+        }
+        return results;
+    }
+
+    /**
+     * 승인 체크 풀기 - 아티스트는 굿즈를 아직 안 보냈으면 굿즈도 보내지 않게 됩니다
+     *
+     * @param id 아티스트와 앨범 후보 ID
+     */
+    @Transactional
+    public CatalogCandidateView unstage(long id) {
+        CrawlCatalogEntity candidate = candidates.findById(id).orElseThrow(() -> new GeneralException(CrawlErrorCode.CRAWL_CATALOG_NOT_FOUND));
+        candidate.unstaged();
+        return view(candidate);
+    }
+
+    /**
+     * 보내기 - 승인 체크한 아티스트. 굿즈가 있으면 굿즈를 빼고 먼저 보내고 승인 체크는 굿즈를 보낼 때까지 남깁니다.
+     * source_hash 를 비워 보내야 Catalog 가 뒤에 오는 굿즈(원래 해시)를 같은 값으로 보고 건너뛰지 않습니다.
+     *
+     * @param id 아티스트 후보 ID
+     * @param admin 요청한 관리자와 권한 정보
+     * @return Catalog 아티스트 ID
+     */
+    public long publishArtist(long id, AdminPrincipal admin) {
+        CrawlCatalogEntity candidate = staged(id, Type.ARTIST, Status.PENDING);
+        ObjectNode item = stagedItem(candidate);
+        images.checkCatalogItem(item);
+        boolean goods = hasGoods(item);
+        if (goods) {
+            item.remove("goods");
+            item.putNull("source_hash");
+        }
+        candidate.approved(send(candidate, item, admin), admin.id(), clock.instant());
+        if (!goods) candidate.unstaged();
+        return candidates.save(candidate).getCatalogId();
+    }
+
+    /**
+     * 보내기 - 아티스트를 보낸 뒤 남은 굿즈 (승인 체크한 항목 전체를 원래 해시로)
+     *
+     * @param id 아티스트 후보 ID
+     * @param admin 요청한 관리자와 권한 정보
+     * @return Catalog 아티스트 ID
+     */
+    public long publishGoods(long id, AdminPrincipal admin) {
+        CrawlCatalogEntity candidate = staged(id, Type.ARTIST, Status.APPROVED);
+        ObjectNode item = stagedItem(candidate);
+        images.checkCatalogItem(item);
+        send(candidate, item, admin);
+        candidate.unstaged();
+        candidate.failed(null);
+        return candidates.save(candidate).getCatalogId();
+    }
+
+    /**
+     * 보내기 - 승인 체크한 앨범 (artist_ref 의 아티스트가 Catalog 에 있어야 함)
+     *
+     * @param id 앨범 후보 ID
+     * @param admin 요청한 관리자와 권한 정보
+     * @return Catalog 앨범 ID
+     */
+    public long publishAlbum(long id, AdminPrincipal admin) {
+        CrawlCatalogEntity candidate = staged(id, Type.ALBUM, Status.PENDING);
+        ObjectNode item = stagedItem(candidate);
+        images.checkCatalogItem(item);
+        candidate.approved(send(candidate, withArtistId(item), admin), admin.id(), clock.instant());
+        candidate.unstaged();
+        return candidates.save(candidate).getCatalogId();
+    }
+
+    /** 승인 체크한 항목에 굿즈가 있는지 */
+    static boolean hasGoods(JsonNode item) {
+        return item.path("goods").isArray() && !item.path("goods").isEmpty();
+    }
+
+    static String products(Type type) {
+        return type == Type.ALBUM ? "physical_albums" : "goods";
+    }
+
+    /** Catalog 에 한 건 보내고 Catalog id 를 돌려줌 (이미지는 부르는 쪽이 먼저 확인) - 거절되면 사유를 last_error 에 남기고 던집니다 */
+    private long send(CrawlCatalogEntity candidate, ObjectNode item, AdminPrincipal admin) {
         item.remove("evidence");   // 출처는 관리자 확인용 - Catalog 로는 보내지 않음
         // 굿즈, 판본 상세 이미지는 크롤러가 상세 설명을 쓸 때 읽은 자료 (관리자 확인용) - Catalog 로는 보내지 않음 (상품은 대표 이미지만)
         for (String products : List.of("goods", "physical_albums")) {
@@ -153,10 +279,21 @@ public class CrawlCatalogService {
             candidates.save(candidate);
             throw new GeneralException(CrawlErrorCode.CRAWL_CATALOG_FAILED, error);
         }
-        candidate.approved(outcome.get("id").asLong(), admin.id(), clock.instant());
-        log.info("crawl_catalog_approved id={} type={} catalog_id={} result={}", id, candidate.getType(),
-                candidate.getCatalogId(), outcome.path("result").asText());
-        return view(candidates.save(candidate));
+        log.info("crawl_catalog_approved id={} type={} catalog_id={} result={} goods={}", candidate.getId(), candidate.getType(),
+                outcome.get("id").asLong(), outcome.path("result").asText(), item.has("goods"));
+        return outcome.get("id").asLong();
+    }
+
+    /** 보내기 직전 - 미리 보기 뒤 다른 관리자가 체크를 풀거나 처리했으면 멈춤 */
+    private CrawlCatalogEntity staged(long id, Type type, Status status) {
+        CrawlCatalogEntity candidate = candidates.findById(id).filter(c -> c.getType() == type)
+                .orElseThrow(() -> new GeneralException(CrawlErrorCode.CRAWL_CATALOG_NOT_FOUND));
+        if (candidate.getStatus() != status || candidate.getStagedJson() == null) throw new GeneralException(CrawlErrorCode.CRAWL_STAGE_CHANGED);
+        return candidate;
+    }
+
+    private ObjectNode stagedItem(CrawlCatalogEntity c) {
+        return (ObjectNode) json(c, c.getStagedJson());
     }
 
     /**
@@ -249,8 +386,12 @@ public class CrawlCatalogService {
     }
 
     private JsonNode read(CrawlCatalogEntity c) {
+        return json(c, c.getPayloadJson());
+    }
+
+    private JsonNode json(CrawlCatalogEntity c, String text) {
         try {
-            return objectMapper.readTree(c.getPayloadJson());
+            return objectMapper.readTree(text);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("crawl_catalog " + c.getId() + " payload", e);   // 받을 때 JSON 객체로 받아 저장해 일어나지 않음
         }
@@ -258,6 +399,7 @@ public class CrawlCatalogService {
 
     private CatalogCandidateView view(CrawlCatalogEntity c) {
         return new CatalogCandidateView(c.getId(), c.getType().name(), c.getSource(), c.getExternalId(), c.getStatus().name(), read(c),
-                c.getReceivedAt(), c.getReviewedBy(), c.getReviewedAt(), c.getCatalogId(), c.getLastError());
+                c.getReceivedAt(), c.getReviewedBy(), c.getReviewedAt(), c.getCatalogId(), c.getLastError(),
+                c.getStagedJson() == null ? null : json(c, c.getStagedJson()), c.getStagedBy(), c.getStagedAt());
     }
 }
