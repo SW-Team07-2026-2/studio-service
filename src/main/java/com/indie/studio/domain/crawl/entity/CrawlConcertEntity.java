@@ -16,6 +16,7 @@ import java.time.Instant;
 /**
  * 크롤러가 넘긴 공연 후보 한 건. PENDING(확인 대기) -> APPROVED(Concert 에 등록), REJECTED(등록 안 함).
  * 등록한 공연이 출처(KOPIS)에서 바뀌어 다시 오면 CHANGED - 관리자가 공연 수정, 변경 공지로 반영한 뒤 확인하면 APPROVED 로.
+ * 승인 체크(staged_json) - 관리자가 채운 등록 본문을 보내기 전까지 둡니다. 상태는 PENDING 그대로입니다.
  * 값을 바꾸면 V2__studio_values.sql 의 ck_crawl_concert_status 도 함께 고칩니다.
  */
 @Entity
@@ -41,6 +42,10 @@ public class CrawlConcertEntity {
     private Long reviewedBy;
     private Instant reviewedAt;
     private Long concertId;
+    @Column(columnDefinition = "MEDIUMTEXT")
+    private String stagedJson;
+    private Long stagedBy;
+    private Instant stagedAt;
 
     protected CrawlConcertEntity() {}
 
@@ -88,6 +93,27 @@ public class CrawlConcertEntity {
         this.status = Status.REJECTED;
         this.reviewedBy = adminId;
         this.reviewedAt = now;
+        unstaged();
+    }
+
+    /**
+     * 승인 체크 - 보낼 등록 본문을 저장해 둡니다 (받은 값 payload_json 은 그대로)
+     *
+     * @param stagedJson 공연 등록 본문 (라인업은 artistIds 또는 lineupRefs)
+     * @param adminId 체크한 관리자 ID
+     * @param now 체크한 시각
+     */
+    public void staged(String stagedJson, long adminId, Instant now) {
+        this.stagedJson = stagedJson;
+        this.stagedBy = adminId;
+        this.stagedAt = now;
+    }
+
+    /** 승인 체크를 풀거나 보냄 */
+    public void unstaged() {
+        this.stagedJson = null;
+        this.stagedBy = null;
+        this.stagedAt = null;
     }
 
     public Long getId() { return id; }
@@ -101,4 +127,7 @@ public class CrawlConcertEntity {
     public Long getReviewedBy() { return reviewedBy; }
     public Instant getReviewedAt() { return reviewedAt; }
     public Long getConcertId() { return concertId; }
+    public String getStagedJson() { return stagedJson; }
+    public Long getStagedBy() { return stagedBy; }
+    public Instant getStagedAt() { return stagedAt; }
 }

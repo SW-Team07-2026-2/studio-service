@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -48,9 +50,10 @@ public final class CrawlDtos {
     public record ReviewedKey(String source, String externalId, String status) {}
 
     /** 관리자 화면 (camelCase) */
-    /** previous - CHANGED 일 때 등록(또는 마지막 확인) 때의 값, 그 밖에는 null */
+    /** previous - CHANGED 일 때 등록(또는 마지막 확인) 때의 값, 그 밖에는 null. staged - 승인 체크한 등록 본문 (없으면 null) */
     public record CandidateView(long id, String source, String externalId, String status, JsonNode concert, JsonNode previous,
-                                Instant receivedAt, Long reviewedBy, Instant reviewedAt, Long concertId) {}
+                                Instant receivedAt, Long reviewedBy, Instant reviewedAt, Long concertId,
+                                JsonNode staged, Long stagedBy, Instant stagedAt) {}
 
     /**
      * POST /internal/crawl/catalog/artists, albums - 한 요청 최대 500건. 항목은 Catalog 수집 계약 그대로 (snake_case)이고
@@ -59,13 +62,68 @@ public final class CrawlDtos {
      */
     public record CatalogBatch(@NotEmpty @Size(max = 500) List<@NotNull ObjectNode> items) {}
 
-    /** 관리자 화면 (camelCase) - item 은 받은 항목 그대로, catalogId 가 있으면 이미 Catalog 에 있는 것의 변경 */
+    /** 관리자 화면 (camelCase) - item 은 받은 항목 그대로, catalogId 가 있으면 이미 Catalog 에 있는 것의 변경, staged 는 승인 체크한 항목 (없으면 null) */
     public record CatalogCandidateView(long id, String type, String source, String externalId, String status, JsonNode item,
-                                       Instant receivedAt, Long reviewedBy, Instant reviewedAt, Long catalogId, String lastError) {}
+                                       Instant receivedAt, Long reviewedBy, Instant reviewedAt, Long catalogId, String lastError,
+                                       JsonNode staged, Long stagedBy, Instant stagedAt) {}
 
     /** 여러 건 승인 - 아티스트부터 처리합니다 */
     public record ApproveMany(@NotEmpty @Size(max = 100) List<@NotNull @Positive Long> ids) {}
 
     /** 여러 건 승인 결과 - 실패한 것은 code, message (나머지는 계속 처리) */
     public record ApproveResult(long id, boolean approved, Long catalogId, String code, String message) {}
+
+    /** 여러 건 승인 체크 - 받은 값 그대로 */
+    public record StageMany(@NotEmpty @Size(max = 100) List<@NotNull @Positive Long> ids) {}
+
+    /** 여러 건 승인 체크 결과 - 실패한 것은 code, message (나머지는 계속 처리) */
+    public record StageResult(long id, boolean staged, String code, String message) {}
+
+    /** 보내는 차례 - 아티스트 -> 공연 -> 앨범 -> 굿즈 (굿즈는 아티스트 후보 안의 굿즈) */
+    public enum PublishStep { ARTIST, CONCERT, ALBUM, GOODS }
+
+    /**
+     * 승인 체크한 것 보내기.
+     *
+     * @param mode CHAIN - 고른 아티스트와 그 공연, 앨범, 굿즈 / CATEGORY - 고른 종류의 체크한 것 전부
+     * @param artistCandidateIds CHAIN 에서 고른 아티스트 후보 ID
+     * @param categories CATEGORY 에서 보낼 종류 (비우면 전부)
+     * @param dryRun true 면 검사만 하고 보내지 않음
+     * @param limit 이번 요청에서 보낼 최대 건수 (기본 20)
+     */
+    public record PublishRequest(@NotNull Mode mode,
+                                 @Size(max = 200) List<@NotNull @Positive Long> artistCandidateIds,
+                                 @Size(max = 4) List<@NotNull PublishStep> categories,
+                                 boolean dryRun,
+                                 @Min(1) @Max(50) Integer limit) {
+        public enum Mode { CHAIN, CATEGORY }
+    }
+
+    /**
+     * 보낼 것 또는 보낸 결과 한 건.
+     *
+     * @param step 차례
+     * @param candidateId 후보 ID (굿즈는 아티스트 후보 ID)
+     * @param name 이름 또는 제목
+     * @param notes 보내기 전 확인할 것 (막지는 않음) 또는 문제, 기다리는 이유
+     * @param ok 보낸 결과 (보내기 전이면 null)
+     * @param targetId 보낸 뒤 Catalog 아티스트, 앨범 id 또는 Concert 공연 id
+     * @param code 실패 코드
+     * @param message 실패 사유
+     */
+    public record PublishItem(PublishStep step, long candidateId, String name, List<String> notes, Boolean ok, Long targetId,
+                              String code, String message) {}
+
+    /**
+     * 보내기 결과.
+     *
+     * @param dryRun 검사만 했는지
+     * @param items 보낼 것 (dryRun) 또는 이번에 보낸 결과
+     * @param problems 값이 모자라거나 틀린 것 - 하나라도 있으면 아무것도 보내지 않음
+     * @param waiting 앞 차례(라인업 아티스트 등)가 준비되지 않아 이번 묶음에서 빠진 것
+     * @param remaining 이번 요청 뒤 남은 보낼 것 수 (0 이 될 때까지 다시 부름)
+     * @param stopped 문제나 실패로 멈췄는지
+     */
+    public record PublishResult(boolean dryRun, List<PublishItem> items, List<PublishItem> problems, List<PublishItem> waiting,
+                                int remaining, boolean stopped) {}
 }

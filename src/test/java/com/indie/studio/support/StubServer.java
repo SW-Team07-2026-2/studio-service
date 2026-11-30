@@ -59,6 +59,16 @@ public class StubServer {
         routes.put(method + " " + path, r -> new Reply(status, json));
     }
 
+    /** 요청 본문에 따라 다른 응답 - 여러 건을 차례로 보내는 흐름용 */
+    public void route(String method, String path, Function<Received, Reply> route) {
+        routes.put(method + " " + path, route);
+    }
+
+    /** 성공 응답 - result 자리에 넣을 JSON */
+    public static Reply success(String resultJson) {
+        return new Reply(200, "{\"isSuccess\":true,\"code\":\"OK\",\"message\":\"성공\",\"result\":" + resultJson + "}");
+    }
+
     /** 등록하지 않은 경로에 돌려줄 응답 */
     public void fallbackOk(String resultJson) {
         fallback = new Reply(200, "{\"isSuccess\":true,\"code\":\"OK\",\"message\":\"성공\",\"result\":" + resultJson + "}");

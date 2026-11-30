@@ -48,8 +48,8 @@ id 는 모두 `BIGINT AUTO_INCREMENT`, 시각은 UTC `DATETIME(3)`, enum 은 `VA
 | `admin_account` | `id` · `login_id`(UNIQUE) · `name` · `password_hash`(bcrypt) · `role` · `status` · `otp_emails` · `failed_count` · `locked_until` · `last_login_at` · `created_at` · `updated_at` |
 | `stage_job` | `id` · `venue_id` · `venue_name` · `status` · `drawing_json` · `result_json` · `sent_json` · `error_message` · `requested_by`(FK) · `sent_by`(FK) · `created_at` · `analyzed_at` · `sent_at` |
 | `stage_job_image` | `id` · `job_id`(FK · CASCADE) · `kind` · `content_type` · `data`(LONGBLOB) — UNIQUE(`job_id`, `kind`) |
-| `crawl_concert` | `id` · `source` · `external_id` — UNIQUE(`source`, `external_id`) · `source_hash` · `payload_json`(크롤러가 준 값 그대로) · `status` · `received_at` · `reviewed_by`(FK) · `reviewed_at` · `concert_id` (11/17 · 6.9) |
-| `crawl_catalog` | `id` · `type`(ARTIST · ALBUM) · `source` · `external_id` — UNIQUE(`type`, `source`, `external_id`) · `source_hash` · `payload_json`(Catalog 수집 계약 한 항목 · 앨범은 `artist_ref`) · `status` · `received_at` · `reviewed_by`(FK) · `reviewed_at` · `catalog_id` · `last_error` (11/17 · 6.9) |
+| `crawl_concert` | `id` · `source` · `external_id` — UNIQUE(`source`, `external_id`) · `source_hash` · `payload_json`(크롤러가 준 값 그대로) · `status` · `received_at` · `reviewed_by`(FK) · `reviewed_at` · `concert_id` (11/17 · 6.9) · `staged_json` · `staged_by`(FK) · `staged_at` (11/30 승인 체크 · 6.9) |
+| `crawl_catalog` | `id` · `type`(ARTIST · ALBUM) · `source` · `external_id` — UNIQUE(`type`, `source`, `external_id`) · `source_hash` · `payload_json`(Catalog 수집 계약 한 항목 · 앨범은 `artist_ref`) · `status` · `received_at` · `reviewed_by`(FK) · `reviewed_at` · `catalog_id` · `last_error` (11/17 · 6.9) · `staged_json` · `staged_by`(FK) · `staged_at` (11/30 승인 체크 · 6.9) |
 | `audit_log` | `id` · `occurred_at` · `admin_id`(FK) · `role` · `method` · `path` · `status` · `result` · `client_ip` · `duration_ms` |
 
 - **`admin_account` 의 행은 지우지 않습니다.** 작업 기록 · 무대 작업 · AWS 쪽 기록이 이 id 를 가리킵니다. 퇴사 · 업무 종료는 `DISABLED` 입니다. 삭제 API 가 없습니다.
@@ -340,6 +340,12 @@ Catalog 의 관리자 API 는 수집(ingest)과 같은 규칙으로 저장하고
 | `POST /api/studio/crawl/catalog/{candidateId}/approve` | `PRODUCT` | 승인 → 그 한 건을 Catalog `/internal/admin/catalog/ingest/{artists·albums}` 로 (`X-Admin-Id` 붙음). 본문을 비우면 받은 값, 넣으면 고친 항목으로 저장해 보냄 (`source` · `external_id` 는 후보 값). 앨범은 `artist_ref` 를 승인된 아티스트의 `catalog_id` 로 바꿔 `artist_id` 로 → 아직이면 409 `CRAWL_ARTIST_NOT_APPROVED`. Catalog 가 항목을 거절하면 422 `CRAWL_CATALOG_FAILED`(사유 = message) · 후보는 `PENDING` + `lastError`. 11/18: 앨범의 `physical_albums[].options[].price` · 아티스트의 `goods[].options[].price` 가 0 이하이면 422 `CRAWL_PRICE_REQUIRED`. ✏️ 11/18 오후 판매가는 관리자가 넣는 값이라 크롤러는 null 로 보냄 → null 은 통과해 Catalog 가 판단 (기존 옵션은 저장된 값 유지 · 새 옵션은 판매가가 없으면 `CRAWL_CATALOG_FAILED` "새 옵션 'X' 의 판매가가 필요합니다" → 고친 항목으로 가격을 넣거나 `physical_albums` · `goods` 를 null 로). 이미지 주소(`profile_url` · `thumbnail_url` · `goods[]` · `physical_albums[]`)가 있으면 우리 버킷 파일인지 확인 (6.10). 출처 `evidence` 는 목록 · 상세에 보이고 Catalog 로는 빼고 보냄 |
 | `POST /api/studio/crawl/catalog/approve` | `PRODUCT` | 여러 건 승인 `{ ids }` (최대 100) — 아티스트부터 · 실패해도 계속 → `[{ id, approved, catalogId, code, message }]` |
 | `POST /api/studio/crawl/catalog/{candidateId}/reject` | `PRODUCT` | 적재 안 함 — 다시 와도 대기 목록에 올리지 않음 |
+| 11/30 `POST /api/studio/crawl/catalog/{candidateId}/stage` | `PRODUCT` | 승인 체크 — Catalog 로는 보내지 않고 보낼 항목만 `staged_json` 에 저장 (상태는 `PENDING` 그대로). 본문을 비우면 받은 값, 넣으면 고친 항목. 굿즈 · 피지컬 옵션 판매가가 없거나 0 이하면 422 `CRAWL_PRICE_REQUIRED` (이미 Catalog 에 있는 후보는 비워도 됨 · 저장 값 유지). 이미지 확인은 승인과 같음 |
+| 11/30 `POST /api/studio/crawl/catalog/stage` | `PRODUCT` | 여러 건 승인 체크 `{ ids }` (최대 100 · 받은 값 그대로) → `[{ id, staged, code, message }]` |
+| 11/30 `DELETE /api/studio/crawl/catalog/{candidateId}/stage` | `PRODUCT` | 승인 체크 풀기 |
+| 11/30 `POST /api/studio/crawl/concerts/{candidateId}/stage` | `CONCERT` | 승인 체크 — 본문은 등록과 같고 라인업은 `artistIds` 또는 `lineupRefs: [{ artistId } \| { candidateId: 아티스트 후보 ID }]` (아직 Catalog 에 없는 후보를 넣을 수 있음). 공연장 · 제목 · 종류 · 회차(또는 `startsAt`) · 1인 최대 매수(1~10) · 라인업(SOLO 는 1팀)이 없거나 틀리면 400 `CRAWL_STAGE_INVALID`. KOPIS 포스터 · 소개 이미지는 이때 우리 버킷으로 옮김 |
+| 11/30 `DELETE /api/studio/crawl/concerts/{candidateId}/stage` | `CONCERT` | 승인 체크 풀기 |
+| 11/30 `POST /api/studio/crawl/publish` | 단계마다 (`PRODUCT` · `CONCERT`) | 보내기 — `{ mode: CHAIN \| CATEGORY, artistCandidateIds, categories, dryRun, limit(1~50 · 기본 20) }` → `{ dryRun, items, problems, waiting, remaining, stopped }`. 아래 "승인 체크 · 보내기" |
 
 - **인증:** `X-Internal-Token` HS256 `{ iss: crawler, aud: studio, exp }` (시계 오차 30초). 서명 키는 시크릿 `crawler.shared-secret` (8.3) — 🔴 서비스 공유 키(`internal.shared-secret`)와 다른 값입니다. 같으면 크롤러가 `iss=studio` 토큰을 만들어 Studio 를 건너뛸 수 있습니다. 파일이 없으면 `/internal/crawl/**` 는 전부 401 입니다.
 - `/internal/crawl/**` 은 관리자 세션 · 작업 기록 대상이 아니고 KT compose 안에서만 부릅니다 (`http://studio:8085`). 밖에서는 `admin.indig.co.kr` 의 WAF ④ 가 `/api/studio/` 밖 경로를 막습니다.
@@ -348,6 +354,16 @@ Catalog 의 관리자 API 는 수집(ingest)과 같은 규칙으로 저장하고
 - 아티스트 · 앨범: 승인된 것이 다른 `source_hash` 로 다시 오면 **다시 `PENDING`** 입니다 (새 굿즈 · 트랙 · 피지컬도 승인을 거침 · `catalogId` 유지). `REJECTED` 는 그대로입니다.
 - ✏️ 11/17 오후 결정: Catalog 에 적재되는 순간 팔로워 알림 이벤트(`album.released` 등)가 나가므로 크롤러가 보낸 것은 **전부 관리자 승인 뒤** 사용자 서비스로 갑니다.
 - 같은 후보를 두 관리자가 동시에 등록하면 Concert 의 `(source, externalId)` 유일 조건 때문에 뒤쪽이 409 `CONFLICT` 를 받습니다.
+
+**승인 체크 · 보내기 (11/30 사용자 결정)** — 승인하면 바로 넣는 대신 체크해 두고 덩어리로 보냅니다. 기존 `approve` 는 그대로 두고(승인하면 체크는 지움), 관리자 화면은 체크 · 보내기를 씁니다.
+
+- 체크한 값은 `staged_json` 에만 있고 받은 값(`payload_json`)은 그대로입니다. 체크한 뒤 크롤러가 다시 보내도 체크는 남고, 미리 보기에 "승인 체크 뒤 크롤러가 새 값을 보냄" 으로 보입니다 (보낼 때는 체크한 값). 거절하면 체크는 지웁니다.
+- 보내는 차례는 아티스트 → 공연 → 앨범 → 굿즈입니다. `CHAIN` 은 고른 아티스트마다 그 팀 → 그 팀이 라인업에 든 공연(라인업 중 이번에 보내는 마지막 팀 뒤) → 그 팀의 앨범 → 굿즈. 고른 팀은 체크했거나 이미 Catalog 에 있어야 합니다. `CATEGORY` 는 `categories`(비우면 전부)의 체크한 것 전부를 종류 순서로.
+- 부를 때마다 DB 에서 계획을 다시 세웁니다. `dryRun: true` 는 보낼 것(`items`) · 문제(`problems`) · 기다리는 것(`waiting`)만 돌려주고 공연장이 Concert 에 있는지도 확인합니다. 문제가 하나라도 있으면 아무것도 보내지 않습니다 (`stopped: true`). 아니면 `limit` 건까지(최대 60초) 보내고 `remaining` 을 돌려줍니다 — 화면이 0 이 될 때까지 다시 부릅니다 (Cloudflare 100초 제한). 보내다 실패하면 그 자리에서 멈추고 그 후보는 체크와 `lastError` 가 남습니다. 동시에 둘이 보내면 뒤쪽은 409 `CRAWL_PUBLISH_BUSY`.
+- 기다림: 라인업 · 앨범의 아티스트가 Catalog 에 없고 이번 보내기에도 없으면 `waiting` (그 공연 · 앨범만 빠지고 나머지는 보냄). 거절한 아티스트를 가리키면 `problems`.
+- 굿즈가 있는 아티스트는 두 번 보냅니다 — 먼저 굿즈를 빼고 `source_hash` 를 비워(아티스트 `APPROVED` · 체크는 남음), 마지막 굿즈 단계에서 체크한 항목 전체를 원래 해시로. 해시를 비워야 Catalog 가 굿즈 단계를 같은 값으로 보고 건너뛰지 않습니다 (Catalog 는 들어온 해시가 null 이면 늘 반영). 굿즈 단계에서 아티스트 값은 달라지지 않아 `artist.updated` 는 한 번만 나갑니다. 두 단계 사이에 Catalog 에서 아티스트 이름 · 장르를 고쳤다면 굿즈 단계가 체크한 값으로 되돌립니다.
+- 공연: 라인업 후보는 보낼 때 그 후보의 `catalog_id` 로 바꿔 `artistIds` 로 보냅니다. 막 넣은 아티스트가 Concert 에 아직 복제되지 않아 400(`artistIds`)이면 1 · 2 · 4 · 8초 기다렸다 다시 (`app.crawl.publish-lag-wait-ms`). 409 + `concertId`(같은 출처로 이미 등록 · 응답만 못 받은 것)는 그 공연으로 끝냄.
+- Catalog · Concert 코드는 바꾸지 않았습니다 (기존 내부 API 만 부름).
 - 아티스트 · 앨범 · 상품을 바로 넘기는 이유: 11/17 결정 (B1) — 공연만 관리자가 확인합니다. 잘못 들어간 상품은 상품 관리(6.5)에서 고칩니다.
 
 ### 6.10 이미지 (11/18 결정 · 구현)
@@ -383,11 +399,13 @@ Catalog 의 관리자 API 는 수집(ingest)과 같은 규칙으로 저장하고
 | 404 | `ACCOUNT_NOT_FOUND` · `STAGE_JOB_NOT_FOUND` · `STAGE_IMAGE_NOT_FOUND` · `CRAWL_CONCERT_NOT_FOUND` · `CRAWL_CATALOG_NOT_FOUND` | |
 | 405 | `METHOD_NOT_ALLOWED` | |
 | 409 | `LOGIN_ID_TAKEN` · `CANNOT_CHANGE_SELF` · `STAGE_JOB_NOT_REVIEWABLE` · `CRAWL_CONCERT_REVIEWED` · `CRAWL_CATALOG_REVIEWED` · `CRAWL_ARTIST_NOT_APPROVED` · `CONFLICT` | |
+| 409 | `CRAWL_STAGE_CHANGED` · `CRAWL_PUBLISH_BUSY` | 11/30 보내기 — 미리 보기 뒤 다른 관리자가 체크를 풀거나 처리함 / 다른 보내기가 진행 중 |
+| 400 | `CRAWL_STAGE_INVALID` | 11/30 공연 승인 체크 — 공연장 · 제목 · 종류 · 회차 · 1인 최대 매수 · 라인업 중 빠지거나 틀린 것 (message) |
 | 413 | `PAYLOAD_TOO_LARGE` | 업로드 10MB 초과 |
 | 400 | `IMAGE_TYPE_NOT_ALLOWED` · `IMAGE_TOO_LARGE` · `IMAGE_URL_NOT_ALLOWED` · `IMAGE_NOT_UPLOADED` | ✏️ 11/18 이미지 — 형식 · 5MB · 우리 주소 아님 · 버킷에 파일 없음 |
 | 502 | `IMAGE_IMPORT_FAILED` | ✏️ 11/18 KOPIS 포스터 · 이미지를 받지 못함 |
 | 503 | `IMAGE_STORE_DISABLED` | ✏️ 11/18 이 환경에 이미지 버킷이 없음 |
-| 422 | `CRAWL_CATALOG_FAILED` · `CRAWL_PRICE_REQUIRED` | 수집 후보 승인 — Catalog 거절 · 옵션 판매가 0 이하 |
+| 422 | `CRAWL_CATALOG_FAILED` · `CRAWL_PRICE_REQUIRED` | 수집 후보 승인 — Catalog 거절 · 옵션 판매가 0 이하 (11/30 승인 체크는 판매가가 비어도 422 · 이미 Catalog 에 있는 후보 제외) |
 | 500 | `INTERNAL_ERROR` | |
 | 502 | `UPSTREAM_ERROR` | 대상 서비스의 401 · 403 · 5xx |
 | 503 | `UPSTREAM_UNAVAILABLE` | 대상 서비스에 닿지 못함 |
@@ -563,6 +581,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
 | 2026-11-18 | GPU 없이 구역 값을 바로 저장하는 `PUT /api/studio/venues/{venueId}/sections` 추가 (5.4 · GPU 검증 서버를 만들지 않을 수 있어서 · 검증 흐름은 그대로 둠). 테스트 1건 |
 | 2026-11-24 | 크롤러용 `GET /internal/crawl/reviewed` 추가 — 관리자가 처리한 후보의 키 · 상태만 (거절한 공연 · 아티스트를 크롤러가 다시 찾지 않게 · 스키마 변경 없음). 테스트 1건 |
 | 2026-11-26 | 문서 · 주석만: 아티스트 `PATCH` 의 소개 글 `bio` · 앨범 `PATCH` 의 소개 글 `description` 을 6장 표에 적음 (11/25 catalog `e9a1742` 부터 Studio 가 본문을 그대로 넘겨 이미 동작 · 코드 변경 없음). 11/26 크롤러가 붙이는 확인 표시(아티스트 · 앨범은 `evidence` · 공연은 `reviewNotes` 의 `[크롤러] ` 줄 · 공연 `lineup`)도 받은 그대로 저장 · 목록에 보임 · `evidence` 는 승인 때 빼고 보냄 (크롤러 계약 문서) |
+| 2026-11-30 | 승인 체크 · 보내기 (6.9): `crawl_catalog` · `crawl_concert` 에 `staged_json` · `staged_by` · `staged_at` (V1 · 운영은 ALTER + 체크섬 UPDATE · 스키마 비우지 않음), `/stage` · `/publish` API, `CRAWL_STAGE_INVALID` · `CRAWL_STAGE_CHANGED` · `CRAWL_PUBLISH_BUSY`. 테스트 3건 |
 
 문서를 쓰다가 찾아 고친 것: CSRF 로 막힌 요청이 작업 기록에 남지 않던 문제 (인터셉터가 요청을 막으면 완료 콜백이 불리지 않음 → 막는 자리에서 직접 기록 · 테스트 추가).
 
