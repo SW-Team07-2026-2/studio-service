@@ -15,7 +15,13 @@ public enum CrawlErrorCode implements BaseErrorCode {
     /** Catalog 가 그 항목을 거절함 (항목 FAILED) - 사유는 message, 후보에 last_error 로 남음 */
     CRAWL_CATALOG_FAILED(HttpStatus.UNPROCESSABLE_ENTITY, "Catalog 가 이 항목을 거절했습니다"),
     /** 넣은 판매가가 0 이하 - 크롤러는 판매가를 비워 보내고(null) 관리자가 넣습니다. 새 옵션에 판매가가 없으면 Catalog 가 거절(CRAWL_CATALOG_FAILED) */
-    CRAWL_PRICE_REQUIRED(HttpStatus.UNPROCESSABLE_ENTITY, "피지컬 앨범 · 굿즈 옵션의 판매 가격을 넣어 주세요");
+    CRAWL_PRICE_REQUIRED(HttpStatus.UNPROCESSABLE_ENTITY, "피지컬 앨범 · 굿즈 옵션의 판매 가격을 넣어 주세요"),
+    /** 승인 체크한 공연 등록 본문에 빠지거나 틀린 값 - 무엇인지는 message */
+    CRAWL_STAGE_INVALID(HttpStatus.BAD_REQUEST, "승인 체크할 값을 확인해 주세요"),
+    /** 보내는 사이 다른 관리자가 체크를 풀거나 거절함 - 다시 미리 보기 */
+    CRAWL_STAGE_CHANGED(HttpStatus.CONFLICT, "승인 체크가 바뀌었습니다. 다시 미리 보기 해 주세요"),
+    /** 다른 관리자가 보내는 중 - 한 번에 하나만 */
+    CRAWL_PUBLISH_BUSY(HttpStatus.CONFLICT, "다른 보내기가 진행 중입니다");
 
     private final HttpStatus status;
     private final String message;

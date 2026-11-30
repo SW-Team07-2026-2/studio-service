@@ -74,9 +74,13 @@ CREATE TABLE crawl_concert (
     reviewed_by  BIGINT       NULL,
     reviewed_at  DATETIME(3)  NULL,
     concert_id   BIGINT       NULL,                       -- 등록된 concert.concert.id (AWS · FK 없음)
+    staged_json  MEDIUMTEXT   NULL,                       -- 승인 체크한 공연 등록 본문, 보내기 전까지만 (보내면 비움)
+    staged_by    BIGINT       NULL,
+    staged_at    DATETIME(3)  NULL,
     PRIMARY KEY (id),
     CONSTRAINT uq_crawl_concert_source UNIQUE (source, external_id),
-    CONSTRAINT fk_crawl_concert_reviewer FOREIGN KEY (reviewed_by) REFERENCES admin_account (id)
+    CONSTRAINT fk_crawl_concert_reviewer FOREIGN KEY (reviewed_by) REFERENCES admin_account (id),
+    CONSTRAINT fk_crawl_concert_stager FOREIGN KEY (staged_by) REFERENCES admin_account (id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;
 CREATE INDEX idx_crawl_concert_status ON crawl_concert (status, id);
 
@@ -94,9 +98,13 @@ CREATE TABLE crawl_catalog (
     reviewed_at  DATETIME(3)  NULL,
     catalog_id   BIGINT       NULL,                       -- 승인으로 생긴 catalog 아티스트 · 앨범 id (AWS · FK 없음)
     last_error   VARCHAR(500) NULL,                       -- 마지막 승인 실패 사유 (Catalog 가 거절한 이유)
+    staged_json  MEDIUMTEXT   NULL,                       -- 승인 체크한 항목, 보내기 전까지만 (아티스트는 굿즈를 보낼 때까지)
+    staged_by    BIGINT       NULL,
+    staged_at    DATETIME(3)  NULL,
     PRIMARY KEY (id),
     CONSTRAINT uq_crawl_catalog_source UNIQUE (type, source, external_id),
-    CONSTRAINT fk_crawl_catalog_reviewer FOREIGN KEY (reviewed_by) REFERENCES admin_account (id)
+    CONSTRAINT fk_crawl_catalog_reviewer FOREIGN KEY (reviewed_by) REFERENCES admin_account (id),
+    CONSTRAINT fk_crawl_catalog_stager FOREIGN KEY (staged_by) REFERENCES admin_account (id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;
 CREATE INDEX idx_crawl_catalog_status ON crawl_catalog (status, id);
 

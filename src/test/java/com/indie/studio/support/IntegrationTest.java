@@ -104,6 +104,7 @@ public abstract class IntegrationTest {
         registry.add("app.services.member", STUB::url);
         registry.add("app.services.payment", STUB::url);
         registry.add("app.gpu.base-url", STUB::url);
+        registry.add("app.crawl.publish-lag-wait-ms", () -> "10");
     }
 
     @Autowired
