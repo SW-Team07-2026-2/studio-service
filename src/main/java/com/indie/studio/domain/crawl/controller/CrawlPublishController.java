@@ -6,6 +6,7 @@ import com.indie.studio.domain.crawl.service.CrawlPublishService;
 import com.indie.studio.global.auth.AdminPrincipal;
 import com.indie.studio.global.auth.Permission;
 import com.indie.studio.global.auth.RequirePermission;
+import com.indie.studio.global.client.RecommenderNotifier;
 import com.indie.studio.global.common.response.ApiResponse;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,14 +14,16 @@ import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 관리자 화면 보내기 -> 승인 체크한 아티스트, 공연, 앨범, 굿즈를 Catalog, Concert 내부 API 로 묶어 보냄. */
+/** 관리자 화면 보내기 -> 승인 체크한 아티스트, 공연, 앨범, 굿즈를 Catalog, Concert 내부 API 로 묶어 보냄. 하나라도 보내면 추천 전체 동기화를 요청합니다. */
 @RestController
 public class CrawlPublishController {
 
     private final CrawlPublishService crawlPublishService;
+    private final RecommenderNotifier recommender;
 
-    public CrawlPublishController(CrawlPublishService crawlPublishService) {
+    public CrawlPublishController(CrawlPublishService crawlPublishService, RecommenderNotifier recommender) {
         this.crawlPublishService = crawlPublishService;
+        this.recommender = recommender;
     }
 
     /**
@@ -35,6 +38,8 @@ public class CrawlPublishController {
     @RequirePermission(Permission.SELF)
     public ApiResponse<PublishResult> publish(@Valid @RequestBody PublishRequest request,
                                               @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
-        return ApiResponse.onSuccess(crawlPublishService.publish(request, admin));
+        PublishResult result = crawlPublishService.publish(request, admin);
+        if (!result.dryRun() && result.items().stream().anyMatch(i -> Boolean.TRUE.equals(i.ok()))) recommender.sync();
+        return ApiResponse.onSuccess(result);
     }
 }
