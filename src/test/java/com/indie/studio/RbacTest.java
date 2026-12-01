@@ -62,7 +62,7 @@ class RbacTest extends IntegrationTest {
 
         Session master = loginMaster();
         STUB.fallbackOk("{\"content\":[]}");
-        assertThat(menuKeys(master)).containsExactly("venues", "concerts", "products", "cs", "checkin", "accounts", "audit");
+        assertThat(menuKeys(master)).containsExactly("venues", "concerts", "products", "cs", "checkin", "accounts", "audit", "recommender");
         for (String[] area : AREAS) {
             mvc.perform(get(area[1]).cookie(master.cookie())).andExpect(status().isOk());
         }

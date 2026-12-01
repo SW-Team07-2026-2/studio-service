@@ -25,5 +25,7 @@ public enum Permission {
     /** 예매, 주문 취소 대행 */
     CS_CANCEL,
     /** 검표 - 검표할 공연 목록, 입장 QR 확인 */
-    CHECK_IN
+    CHECK_IN,
+    /** 추천 관리 - ai-service 색인 상태, 자체 학습, 스냅샷 리로드, 취향 백업, 인기 캐시 초기화 (마스터 전용) */
+    RECOMMENDER
 }

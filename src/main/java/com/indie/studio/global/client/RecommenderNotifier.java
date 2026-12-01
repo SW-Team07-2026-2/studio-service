@@ -1,13 +1,18 @@
 package com.indie.studio.global.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.indie.studio.global.common.exception.CommonErrorCode;
+import com.indie.studio.global.common.exception.GeneralException;
 import com.indie.studio.global.config.StudioProperties;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 
 import java.net.http.HttpClient;
@@ -20,8 +25,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 관리자 수정 성공 뒤 추천 색인 반영 요청 - Studio -> 관리자 터널 -> ai-service /api/recommender/admin.
- * 요청 스레드와 따로 한 건씩 보내고 실패는 로그만 남깁니다 (ai-service 가 1시간마다 전체 동기화로 다시 맞춤).
+ * Studio -> 관리자 터널 -> ai-service /api/recommender/admin.
+ * 관리자 수정 성공 뒤 색인 반영은 요청 스레드와 따로 한 건씩 보내고 실패는 로그만 남깁니다 (ai-service 가 1시간마다 전체 동기화로 다시 맞춤).
+ * 추천 관리 화면 요청(admin)은 응답을 기다려 그대로 돌려줍니다.
  * 주소(app.recommender.base-url)나 키(configtree recommender.admin-secret)가 비면 보내지 않습니다.
  */
 @Component
@@ -91,6 +97,42 @@ public class RecommenderNotifier {
             post("/api/recommender/admin/sync");
         })) {
             syncQueued.set(false);
+        }
+    }
+
+    /**
+     * 추천 관리 화면 요청 - 응답 JSON 을 그대로 돌려줍니다.
+     * 주소나 키가 없거나 닿지 않으면 503, ai-service 의 4xx 와 503 은 detail 을 메시지로 같은 상태, 키 거절과 그 밖의 5xx 는 502.
+     *
+     * @param method GET 또는 POST
+     * @param path ai-service 경로와 쿼리 (/api/recommender/admin/...)
+     */
+    public JsonNode admin(HttpMethod method, String path) {
+        if (client == null) {
+            log.warn("recommender_admin_not_configured path={}", path);
+            throw new GeneralException(CommonErrorCode.UPSTREAM_UNAVAILABLE);
+        }
+        try {
+            return client.method(method).uri(path).header(SECRET_HEADER, secret).exchange((req, res) -> {
+                int status = res.getStatusCode().value();
+                JsonNode body = null;
+                try {
+                    body = res.bodyTo(JsonNode.class);
+                } catch (RuntimeException ignored) {
+                    // 본문이 JSON 이 아님 (터널 오류 페이지 등) - 상태 코드만으로 판단합니다
+                }
+                if (status < 300) return body;
+                log.warn("recommender_admin_error path={} status={}", path, status);
+                if (status == 401 || status == 403 || (status >= 500 && status != 503)) {
+                    throw new GeneralException(CommonErrorCode.UPSTREAM_ERROR);
+                }
+                JsonNode detail = body == null ? null : body.get("detail");
+                throw new GeneralException(new UpstreamError(HttpStatus.valueOf(status), "RECOMMENDER_" + status,
+                        detail != null && detail.isTextual() ? detail.asText() : CommonErrorCode.UPSTREAM_ERROR.getMessage()));
+            });
+        } catch (ResourceAccessException e) {
+            log.warn("recommender_admin_unreachable path={} error={}", path, e.getMessage());
+            throw new GeneralException(CommonErrorCode.UPSTREAM_UNAVAILABLE);
         }
     }
 
