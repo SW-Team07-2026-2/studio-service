@@ -5,6 +5,7 @@ import com.indie.studio.domain.image.ImageGuard;
 import com.indie.studio.global.auth.AdminPrincipal;
 import com.indie.studio.global.auth.Permission;
 import com.indie.studio.global.auth.RequirePermission;
+import com.indie.studio.global.client.RecommenderNotifier;
 import com.indie.studio.global.client.ServiceClient;
 import com.indie.studio.global.client.ServiceClient.Target;
 import com.indie.studio.global.common.response.ApiResponse;
@@ -21,16 +22,18 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 상품 관리자 화면 -> Studio -> Catalog 상품, 아티스트, 앨범과 재고 API. 본문 검증은 Catalog가 수행합니다. */
+/** 상품 관리자 화면 -> Studio -> Catalog 상품, 아티스트, 앨범과 재고 API. 본문 검증은 Catalog가 수행합니다. 등록, 수정이 성공하면 추천 색인 반영을 요청합니다. */
 @RestController
 public class ProductAdminController {
 
     private final ServiceClient serviceClient;
     private final ImageGuard images;
+    private final RecommenderNotifier recommender;
 
-    public ProductAdminController(ServiceClient serviceClient, ImageGuard images) {
+    public ProductAdminController(ServiceClient serviceClient, ImageGuard images, RecommenderNotifier recommender) {
         this.serviceClient = serviceClient;
         this.images = images;
+        this.recommender = recommender;
     }
 
     /**
@@ -83,7 +86,9 @@ public class ProductAdminController {
     public ApiResponse<JsonNode> create(@RequestBody JsonNode body,
                                         @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
         images.check(body, "thumbnailUrl");
-        return ApiResponse.onSuccess(serviceClient.send(Target.CATALOG, HttpMethod.POST, "/internal/admin/catalog/products", body, admin));
+        JsonNode result = serviceClient.send(Target.CATALOG, HttpMethod.POST, "/internal/admin/catalog/products", body, admin);
+        recommender.upsertProduct(result);
+        return ApiResponse.onSuccess(result);
     }
 
     /**
@@ -98,7 +103,9 @@ public class ProductAdminController {
     public ApiResponse<JsonNode> update(@PathVariable @Positive long productId, @RequestBody JsonNode body,
                                         @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
         images.check(body, "thumbnailUrl");
-        return ApiResponse.onSuccess(serviceClient.send(Target.CATALOG, HttpMethod.PATCH, "/internal/admin/catalog/products/" + productId, body, admin));
+        JsonNode result = serviceClient.send(Target.CATALOG, HttpMethod.PATCH, "/internal/admin/catalog/products/" + productId, body, admin);
+        recommender.upsertProduct(result);
+        return ApiResponse.onSuccess(result);
     }
 
     /**
@@ -112,7 +119,9 @@ public class ProductAdminController {
     public ApiResponse<JsonNode> createArtist(@RequestBody JsonNode body,
                                               @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
         images.check(body, "profileUrl");
-        return ApiResponse.onSuccess(serviceClient.send(Target.CATALOG, HttpMethod.POST, "/internal/admin/catalog/artists", body, admin));
+        JsonNode result = serviceClient.send(Target.CATALOG, HttpMethod.POST, "/internal/admin/catalog/artists", body, admin);
+        recommender.upsert("ARTIST", result);
+        return ApiResponse.onSuccess(result);
     }
 
     /**
@@ -127,7 +136,9 @@ public class ProductAdminController {
     public ApiResponse<JsonNode> updateArtist(@PathVariable @Positive long artistId, @RequestBody JsonNode body,
                                               @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
         images.check(body, "profileUrl");
-        return ApiResponse.onSuccess(serviceClient.send(Target.CATALOG, HttpMethod.PATCH, "/internal/admin/catalog/artists/" + artistId, body, admin));
+        JsonNode result = serviceClient.send(Target.CATALOG, HttpMethod.PATCH, "/internal/admin/catalog/artists/" + artistId, body, admin);
+        recommender.upsert("ARTIST", artistId);
+        return ApiResponse.onSuccess(result);
     }
 
     /**
@@ -144,7 +155,7 @@ public class ProductAdminController {
     }
 
     /**
-     * Catalog에 앨범 수정을 요청합니다.
+     * Catalog에 앨범 수정을 요청합니다. 앨범은 추천 색인 대상 종류가 아니라 전체 동기화를 요청합니다.
      *
      * @param albumId 앨범 ID
      * @param body 대상 서비스에 전달할 요청 본문
@@ -155,7 +166,9 @@ public class ProductAdminController {
     public ApiResponse<JsonNode> updateAlbum(@PathVariable @Positive long albumId, @RequestBody JsonNode body,
                                              @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
         images.check(body, "thumbnailUrl");
-        return ApiResponse.onSuccess(serviceClient.send(Target.CATALOG, HttpMethod.PATCH, "/internal/admin/catalog/albums/" + albumId, body, admin));
+        JsonNode result = serviceClient.send(Target.CATALOG, HttpMethod.PATCH, "/internal/admin/catalog/albums/" + albumId, body, admin);
+        recommender.sync();
+        return ApiResponse.onSuccess(result);
     }
 
     /**
@@ -169,7 +182,9 @@ public class ProductAdminController {
     @RequirePermission(Permission.PRODUCT)
     public ApiResponse<JsonNode> options(@PathVariable @Positive long productId, @RequestBody JsonNode body,
                                          @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
-        return ApiResponse.onSuccess(serviceClient.send(Target.CATALOG, HttpMethod.PUT, "/internal/admin/catalog/products/" + productId + "/options", body, admin));
+        JsonNode result = serviceClient.send(Target.CATALOG, HttpMethod.PUT, "/internal/admin/catalog/products/" + productId + "/options", body, admin);
+        recommender.upsertProduct(result);
+        return ApiResponse.onSuccess(result);
     }
 
     /**
