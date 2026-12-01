@@ -90,7 +90,7 @@ id 는 모두 `BIGINT AUTO_INCREMENT`, 시각은 UTC `DATETIME(3)`, enum 은 `VA
 
 | 역할 | 하는 일 | 권한 | 탭 (`/me.menus` 의 key) |
 |---|---|---|---|
-| `MASTER` | 모든 기능 접근 · 조회 · 수정 + 관리자 계정 · 작업 기록 | 전부 | `venues` · `concerts` · `products` · `cs` · `checkin` · `accounts` · `audit` |
+| `MASTER` | 모든 기능 접근 · 조회 · 수정 + 관리자 계정 · 작업 기록 · 추천 관리 | 전부 | `venues` · `concerts` · `products` · `cs` · `checkin` · `accounts` · `audit` · `recommender` |
 | `STAGE` | 공연장(무대장) 추가 · 무대 그리기 | `VENUE` · `STAGE_DRAW` | `venues` |
 | `CONCERT` | 공연 상세 · 약관 · 이미지 · 요구사항 · 좌석별 가격 | `CONCERT` · `SEAT_PRICE` | `concerts` |
 | `GOODS` | 굿즈 · 피지컬 앨범 | `PRODUCT` · `STOCK` | `products` |
@@ -222,6 +222,13 @@ PUT /api/studio/venues/{venueId}/sections      권한 STAGE_DRAW · X-CSRF-Token
 | `PATCH /api/studio/accounts/{accountId}` | `{ name?, role?, status?, otpEmails? }` — 보낸 값만 변경 |
 | `POST /api/studio/accounts/{accountId}/password-reset` | `{ password }` |
 | `GET /api/studio/audit-logs` | `?adminId=&beforeId=&size=` — 최신순 |
+| `GET /api/studio/recommender/status` | 12/02 추천 관리 (권한 `RECOMMENDER`). ai-service `GET /api/recommender/admin/status` 응답 그대로 (색인 준비 · 종류별 건수 · 스냅샷 버전 · 마지막 동기화 · 백업 시각) |
+| `POST /api/studio/recommender/train` | `?epochs=20&lr=0.05&alpha=0.55` (생략하면 이 값) — 범위 epochs 1~100 · lr 0 초과 1 이하 · alpha 0~1, 벗어나면 400. 학습이 끝날 때까지 기다림 (최대 120초) |
+| `POST /api/studio/recommender/reload-artifact` | Redis 스냅샷 즉시 다시 읽기. 스냅샷이 없으면 404 `RECOMMENDER_404` |
+| `POST /api/studio/recommender/flush-writeback` | Redis 에서 바뀐 회원 취향 벡터를 Member DB 로 즉시 백업 (`flushed` 건수) |
+| `POST /api/studio/recommender/cache/clear` | 전 카테고리 인기 목록 캐시 초기화 |
+
+추천 관리 5개는 6.8 과 같은 주소 · 키로 ai-service 를 부르고 응답을 기다립니다. 주소나 키가 없거나 닿지 않으면 503 `UPSTREAM_UNAVAILABLE`, ai-service 의 4xx · 503 은 같은 상태에 `RECOMMENDER_<상태>` 와 ai-service 의 `detail` 메시지, 키 거절(401 · 403)과 그 밖의 5xx 는 502 `UPSTREAM_ERROR`.
 
 ### 6.3 무대 (`STAGE`)
 
@@ -585,6 +592,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
 | 2026-11-24 | 크롤러용 `GET /internal/crawl/reviewed` 추가 — 관리자가 처리한 후보의 키 · 상태만 (거절한 공연 · 아티스트를 크롤러가 다시 찾지 않게 · 스키마 변경 없음). 테스트 1건 |
 | 2026-11-26 | 문서 · 주석만: 아티스트 `PATCH` 의 소개 글 `bio` · 앨범 `PATCH` 의 소개 글 `description` 을 6장 표에 적음 (11/25 catalog `e9a1742` 부터 Studio 가 본문을 그대로 넘겨 이미 동작 · 코드 변경 없음). 11/26 크롤러가 붙이는 확인 표시(아티스트 · 앨범은 `evidence` · 공연은 `reviewNotes` 의 `[크롤러] ` 줄 · 공연 `lineup`)도 받은 그대로 저장 · 목록에 보임 · `evidence` 는 승인 때 빼고 보냄 (크롤러 계약 문서) |
 | 2026-12-01 | 추천 색인 반영 (6.8): `RecommenderNotifier`, `app.recommender`, 시크릿 `recommender.admin-secret`. 테스트 3건 |
+| 2026-12-02 | 추천 관리 (6.2): 권한 `RECOMMENDER` (마스터) · 탭 `recommender` · ai-service 관리자 API 5개 중계 (`RecommenderNotifier.admin`). 테스트 4건 |
 | 2026-11-30 | 승인 체크 · 보내기 (6.9): `crawl_catalog` · `crawl_concert` 에 `staged_json` · `staged_by` · `staged_at` (V1 · 운영은 ALTER + 체크섬 UPDATE · 스키마 비우지 않음), `/stage` · `/publish` API, `CRAWL_STAGE_INVALID` · `CRAWL_STAGE_CHANGED` · `CRAWL_PUBLISH_BUSY`. 테스트 3건 |
 
 문서를 쓰다가 찾아 고친 것: CSRF 로 막힌 요청이 작업 기록에 남지 않던 문제 (인터셉터가 요청을 막으면 완료 콜백이 불리지 않음 → 막는 자리에서 직접 기록 · 테스트 추가).
