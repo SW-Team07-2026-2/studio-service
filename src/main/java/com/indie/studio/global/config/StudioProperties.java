@@ -7,7 +7,7 @@ import java.util.List;
 /** application.yml 의 app.* */
 @ConfigurationProperties(prefix = "app")
 public record StudioProperties(Session session, Login login, InternalToken internalToken,
-                               Services services, Gpu gpu, Cors cors, Image image) {
+                               Services services, Gpu gpu, Cors cors, Image image, Recommender recommender) {
 
     public record Session(int ttlHours, int idleMinutes, boolean cookieSecure, String cookieSameSite) {}
 
@@ -19,6 +19,9 @@ public record StudioProperties(Session session, Login login, InternalToken inter
                            int connectTimeoutMs, int readTimeoutMs) {}
 
     public record Gpu(String baseUrl, int connectTimeoutMs, int readTimeoutMs, long maxImageBytes) {}
+
+    /** 추천 색인 반영 요청 (ai-service 관리자 API) - baseUrl 이 비면 보내지 않습니다 */
+    public record Recommender(String baseUrl, int connectTimeoutMs, int readTimeoutMs) {}
 
     public record Cors(List<String> allowedOrigins) {}
 

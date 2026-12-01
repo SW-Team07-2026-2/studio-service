@@ -5,6 +5,7 @@ import com.indie.studio.domain.image.ImageGuard;
 import com.indie.studio.global.auth.AdminPrincipal;
 import com.indie.studio.global.auth.Permission;
 import com.indie.studio.global.auth.RequirePermission;
+import com.indie.studio.global.client.RecommenderNotifier;
 import com.indie.studio.global.client.ServiceClient;
 import com.indie.studio.global.client.ServiceClient.Target;
 import com.indie.studio.global.common.response.ApiResponse;
@@ -25,16 +26,19 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 공연 관리자 화면 -> Studio -> Concert 내부 관리자 API.
  * 공연, 공지, 라인업과 좌석 가격을 관리하고 선택용 아티스트는 Catalog에서 조회합니다.
+ * 공연 등록, 수정, 라인업 변경이 성공하면 추천 색인 반영을 요청합니다.
  */
 @RestController
 public class ConcertAdminController {
 
     private final ServiceClient serviceClient;
     private final ImageGuard images;
+    private final RecommenderNotifier recommender;
 
-    public ConcertAdminController(ServiceClient serviceClient, ImageGuard images) {
+    public ConcertAdminController(ServiceClient serviceClient, ImageGuard images, RecommenderNotifier recommender) {
         this.serviceClient = serviceClient;
         this.images = images;
+        this.recommender = recommender;
     }
 
     /**
@@ -74,7 +78,9 @@ public class ConcertAdminController {
     public ApiResponse<JsonNode> create(@RequestBody JsonNode body,
                                         @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
         images.check(body, "posterUrl", "imageUrls");
-        return ApiResponse.onSuccess(serviceClient.send(Target.CONCERT, HttpMethod.POST, "/internal/admin/concerts", body, admin));
+        JsonNode result = serviceClient.send(Target.CONCERT, HttpMethod.POST, "/internal/admin/concerts", body, admin);
+        recommender.upsert("CONCERT", result);
+        return ApiResponse.onSuccess(result);
     }
 
     /**
@@ -89,7 +95,9 @@ public class ConcertAdminController {
     public ApiResponse<JsonNode> update(@PathVariable @Positive long concertId, @RequestBody JsonNode body,
                                         @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
         images.check(body, "posterUrl", "imageUrls");
-        return ApiResponse.onSuccess(serviceClient.send(Target.CONCERT, HttpMethod.PATCH, "/internal/admin/concerts/" + concertId, body, admin));
+        JsonNode result = serviceClient.send(Target.CONCERT, HttpMethod.PATCH, "/internal/admin/concerts/" + concertId, body, admin);
+        recommender.upsert("CONCERT", concertId);
+        return ApiResponse.onSuccess(result);
     }
 
     // ── 공연 변경 공지 - 새 공지는 라인업 팔로워 + 확정 예매자에게 알림, 고치기, 지우기는 알림 없음 ──
@@ -163,7 +171,9 @@ public class ConcertAdminController {
     @RequirePermission(Permission.CONCERT)
     public ApiResponse<JsonNode> lineup(@PathVariable @Positive long concertId, @RequestBody JsonNode body,
                                         @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
-        return ApiResponse.onSuccess(serviceClient.send(Target.CONCERT, HttpMethod.PUT, "/internal/admin/concerts/" + concertId + "/lineup", body, admin));
+        JsonNode result = serviceClient.send(Target.CONCERT, HttpMethod.PUT, "/internal/admin/concerts/" + concertId + "/lineup", body, admin);
+        recommender.upsert("CONCERT", concertId);
+        return ApiResponse.onSuccess(result);
     }
 
     /**

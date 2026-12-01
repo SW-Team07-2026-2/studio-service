@@ -318,6 +318,7 @@ Catalog 의 관리자 API 는 수집(ingest)과 같은 규칙으로 저장하고
 - 연결 실패 · 시간 초과(연결 2초 · 응답 10초)는 503 `UPSTREAM_UNAVAILABLE` 입니다.
 - 공개 조회(`/api/concerts/**` · `/api/catalog/**`)도 Gateway 가 아니라 서비스를 직접 부릅니다.
 - ✏️ 11/16 운영에서는 4개 주소가 모두 `manifests-kt` `compose.yml` 의 `x-link-base-url` 하나입니다 (`https://link-<환경>.indig.co.kr`). 그 환경의 cloudflared(`studio-link`)가 경로로 서비스를 나눕니다 — `/internal/admin/concerts` · `/api/concerts` → concert, `…/catalog` → catalog, `/internal/admin/members` → member, `/internal/admin/payments` → payment. 그 밖의 경로는 터널이 404 로 끝내고, KT 공인 IP 밖에서 온 요청은 Cloudflare WAF 가 막습니다. 🔴 Studio 가 새 경로 앞부분을 부르면 터널 규칙(`manifests-kt` README "Cloudflare")에도 더해야 합니다.
+- ✏️ 12/01 추천 색인 반영: 관리자 등록, 수정이 성공한 뒤 `RecommenderNotifier` 가 ai-service 관리자 API 를 부릅니다 (같은 터널 주소, 경로 `/api/recommender/admin` → ai-service:8000, 헤더 `X-Admin-Secret`). 아티스트 등록 · 수정 → `ARTIST`, 상품 등록 · 수정 · 옵션 → 응답의 `productType`(`PHYSICAL_ALBUM` · `GOODS`), 공연 등록 · 수정 · 라인업 → `CONCERT` 1건 upsert. 앨범 수정과 보내기(하나라도 보냈을 때)는 `/api/recommender/admin/sync` 1회 (대기 중이면 합침). 요청 스레드와 따로 한 건씩 보내고 실패는 로그(`recommender_notify_failed`)만 남깁니다 — 관리자 응답은 그대로, ai-service 가 1시간마다 전체 동기화로 맞춥니다. 재고 변경은 상품 ID 를 몰라 보내지 않습니다. 주소나 키가 비면 아무것도 보내지 않습니다.
 
 ### 6.9 크롤러 → Studio (11/17 결정)
 
@@ -431,6 +432,7 @@ Spring Boot 3.3.5 · Java 21 · Gradle 8.10.2 · Flyway · MySQL 8.4 · Redis 7.
 | `REDIS_HOST` | Redis 호스트 (포트 6379) | (필수) |
 | `CONCERT_BASE_URL` · `CATALOG_BASE_URL` · `MEMBER_BASE_URL` · `PAYMENT_BASE_URL` | 서비스 주소. ✏️ 11/16 운영은 4개 모두 같은 값 (`manifests-kt` `compose.yml` 의 `x-link-base-url`) | `http://concert:8083` 등 |
 | `GPU_BASE_URL` | GPU 서버 주소 (WireGuard 피어). 비면 무대 검증이 `FAILED` | 없음 |
+| `RECOMMENDER_BASE_URL` | ✏️ 12/01 추천 색인 반영 주소 (6.8). 운영은 서비스 4개와 같은 터널 주소. 비면 보내지 않음 | 없음 |
 | `STUDIO_ALLOWED_ORIGINS` | 관리자 화면 출처 (쉼표 구분). 같은 출처면 비움 | 없음 |
 | `STUDIO_COOKIE_SAMESITE` | 관리자 화면이 다른 사이트에 있으면 `None` | `Strict` |
 | `STUDIO_MAIL_FROM` | 인증 코드 메일의 보내는 사람 | `indig <noreply@indig.co.kr>` |
@@ -444,6 +446,7 @@ Spring Boot 3.3.5 · Java 21 · Gradle 8.10.2 · Flyway · MySQL 8.4 · Redis 7.
 | `redis.password` | Redis 비밀번호 (KT 의 Redis 는 `--requirepass`) |
 | `internal.shared-secret` | 내부 토큰 서명 키 — 🔴 AWS 서비스들과 같은 값이어야 합니다 |
 | `gpu.token` | GPU 서버와 맞춘 토큰 |
+| `recommender.admin-secret` | ✏️ 12/01 ai-service `RECOMMENDER_ADMIN_SECRET` 과 같은 값 (`app-secrets` 의 `ai.recommender.admin-secret`). 없으면 추천 색인 반영만 안 보냄 (Studio 는 뜸) |
 | `crawler.shared-secret` | 크롤러 토큰 검증 키 (6.9) — 크롤러 컨테이너와 같은 값 · 🔴 `internal.shared-secret` 과 다른 값. 없으면 크롤러 경로가 401 (Studio 는 뜸) |
 | `smtp.username` · `smtp.password` | 메일 서버 로그인 — Gmail 주소와 앱 비밀번호(16자) |
 | `bootstrap.admins` | 관리자 계정 목록 (4장 "계정 심기") — 비밀번호는 bcrypt 해시. DB 에 없는 아이디만 만들어집니다 |
@@ -581,6 +584,7 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
 | 2026-11-18 | GPU 없이 구역 값을 바로 저장하는 `PUT /api/studio/venues/{venueId}/sections` 추가 (5.4 · GPU 검증 서버를 만들지 않을 수 있어서 · 검증 흐름은 그대로 둠). 테스트 1건 |
 | 2026-11-24 | 크롤러용 `GET /internal/crawl/reviewed` 추가 — 관리자가 처리한 후보의 키 · 상태만 (거절한 공연 · 아티스트를 크롤러가 다시 찾지 않게 · 스키마 변경 없음). 테스트 1건 |
 | 2026-11-26 | 문서 · 주석만: 아티스트 `PATCH` 의 소개 글 `bio` · 앨범 `PATCH` 의 소개 글 `description` 을 6장 표에 적음 (11/25 catalog `e9a1742` 부터 Studio 가 본문을 그대로 넘겨 이미 동작 · 코드 변경 없음). 11/26 크롤러가 붙이는 확인 표시(아티스트 · 앨범은 `evidence` · 공연은 `reviewNotes` 의 `[크롤러] ` 줄 · 공연 `lineup`)도 받은 그대로 저장 · 목록에 보임 · `evidence` 는 승인 때 빼고 보냄 (크롤러 계약 문서) |
+| 2026-12-01 | 추천 색인 반영 (6.8): `RecommenderNotifier`, `app.recommender`, 시크릿 `recommender.admin-secret`. 테스트 3건 |
 | 2026-11-30 | 승인 체크 · 보내기 (6.9): `crawl_catalog` · `crawl_concert` 에 `staged_json` · `staged_by` · `staged_at` (V1 · 운영은 ALTER + 체크섬 UPDATE · 스키마 비우지 않음), `/stage` · `/publish` API, `CRAWL_STAGE_INVALID` · `CRAWL_STAGE_CHANGED` · `CRAWL_PUBLISH_BUSY`. 테스트 3건 |
 
 문서를 쓰다가 찾아 고친 것: CSRF 로 막힌 요청이 작업 기록에 남지 않던 문제 (인터셉터가 요청을 막으면 완료 콜백이 불리지 않음 → 막는 자리에서 직접 기록 · 테스트 추가).
