@@ -11,7 +11,8 @@ public enum Menu {
     CS("cs", "CS", Permission.CS_READ),
     CHECKIN("checkin", "검표", Permission.CHECK_IN),
     ACCOUNTS("accounts", "관리자 계정", Permission.ACCOUNT),
-    AUDIT("audit", "작업 기록", Permission.AUDIT);
+    AUDIT("audit", "작업 기록", Permission.AUDIT),
+    RECOMMENDER("recommender", "추천 관리", Permission.RECOMMENDER);
 
     private final String key;
     private final String label;
