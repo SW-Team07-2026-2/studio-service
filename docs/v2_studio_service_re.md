@@ -258,6 +258,7 @@ PUT /api/studio/venues/{venueId}/sections      권한 STAGE_DRAW · X-CSRF-Token
 | `GET /api/studio/concerts/options/venues/{venueId}/layout` | `SEAT_PRICE` | Concert `GET /internal/admin/concerts/venues/{venueId}/layout` |
 | `GET /api/studio/concerts/options/artists` | `CONCERT` | Catalog `GET /api/catalog/artists` |
 | ✏️ 11/18 `GET`/`POST /api/studio/concerts/{concertId}/notices` · `PATCH`/`DELETE …/notices/{noticeId}` | `CONCERT` | Concert `/internal/admin/concerts/{concertId}/notices(/{noticeId})` — 변경 공지 `{ kind: SCHEDULE·VENUE·LINEUP·BOOKING·CANCEL·ETC, title, body }`. 올리면 Concert 가 `concert.notice_posted` → Member 가 라인업 팔로워 + 확정 예매자에게 알림. 고치기 · 지우기는 알림 없음 |
+| 12/02 `POST /api/studio/concerts/{concertId}/sessions/{sessionId}/cancel` | `CONCERT` | Concert `POST /internal/admin/concerts/{concertId}/sessions/{sessionId}/cancel` - 회차 취소, 연기 `{ reason: CANCEL\|POSTPONE, title, body }`. 판매 중지 + 공지 바로 공개 -> Concert 정리 작업(30초)이 그 회차 예매 전액 환불 -> 환불이 끝나면 예매자 개별 알림 + 라인업 팔로워 알림. 연기는 이어서 공연 수정으로 새 회차 추가. 성공하면 추천 색인 반영. 이용약관 제9조 |
 | ✏️ 11/18 `POST /api/studio/concerts/images` | `CONCERT` | (Studio 안) 이미지 업로드 주소 — 6.10 |
 
 - 공연 생성 · 수정 본문에 상세(`description`) · 약관(`terms`) · 요구사항(`requirements`) · 포스터(`posterUrl`) · 이미지(`imageUrls` — 배열)를 넣을 수 있습니다. Concert 가 저장하고 공개 상세 응답에 담습니다. Studio 는 본문을 그대로 넘깁니다.

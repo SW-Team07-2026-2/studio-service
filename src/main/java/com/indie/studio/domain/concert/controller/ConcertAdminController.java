@@ -100,6 +100,27 @@ public class ConcertAdminController {
         return ApiResponse.onSuccess(result);
     }
 
+    /**
+     * 회차 취소, 연기 - { reason: CANCEL|POSTPONE, title, body }. 판매를 멈추고 공지를 바로 올립니다 (이용약관 제9조)
+     * 환불과 알림은 Concert 정리 작업이 이어서 합니다 -> 그 회차 예매 전액 환불, 다 끝나면 예매자 개별 알림 + 라인업 팔로워 알림
+     * 연기는 이 뒤에 공연 수정(sessions)으로 새 회차를 더합니다. 이미 취소한 회차는 409 SESSION_CANCELLED
+     *
+     * @param concertId 공연 ID
+     * @param sessionId 취소할 회차 ID
+     * @param body 대상 서비스에 전달할 요청 본문
+     * @param admin 요청한 관리자와 권한 정보
+     */
+    @PostMapping("/api/studio/concerts/{concertId}/sessions/{sessionId}/cancel")
+    @RequirePermission(Permission.CONCERT)
+    public ApiResponse<JsonNode> cancelSession(@PathVariable @Positive long concertId, @PathVariable @Positive long sessionId,
+                                               @RequestBody JsonNode body,
+                                               @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal admin) {
+        JsonNode result = serviceClient.send(Target.CONCERT, HttpMethod.POST,
+                "/internal/admin/concerts/" + concertId + "/sessions/" + sessionId + "/cancel", body, admin);
+        recommender.upsert("CONCERT", concertId);
+        return ApiResponse.onSuccess(result);
+    }
+
     // ── 공연 변경 공지 - 새 공지는 라인업 팔로워 + 확정 예매자에게 알림, 고치기, 지우기는 알림 없음 ──
 
     /**
