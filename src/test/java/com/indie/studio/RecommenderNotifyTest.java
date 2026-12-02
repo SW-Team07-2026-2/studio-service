@@ -60,6 +60,19 @@ class RecommenderNotifyTest extends IntegrationTest {
         }
     }
 
+    /** 회차 취소, 연기 - Concert 로 그대로 중계하고 공연 색인 반영 */
+    @Test
+    void sessionCancelRelaysAndRequestsReindex() throws Exception {
+        Session concert = newAdmin("CONCERT");
+        STUB.ok("POST", "/internal/admin/concerts/14/sessions/21/cancel", "{\"sessionId\":21,\"openBookings\":3}");
+
+        mvc.perform(as(concert, post("/api/studio/concerts/14/sessions/21/cancel")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"CANCEL\",\"title\":\"t\",\"body\":\"b\"}")).andExpect(status().isOk());
+
+        assertThat(STUB.received("POST", "/internal/admin/concerts/14/sessions/21/cancel")).hasSize(1);
+        assertThat(awaitReceived("POST", ITEMS + "CONCERT/14/upsert")).hasSize(1);
+    }
+
     @Test
     void recommenderFailureDoesNotChangeAdminResponse() throws Exception {
         Session concert = newAdmin("CONCERT");
